@@ -1,8 +1,10 @@
 package com.example.data.repository
 
 import com.example.core.network.SupabaseClient
+import com.example.data.repository.SupabaseJsonMappers.bannerToJson
 import com.example.data.repository.SupabaseJsonMappers.chapterToJson
 import com.example.data.repository.SupabaseJsonMappers.novelToJson
+import com.example.data.repository.SupabaseJsonMappers.siteEventToJson
 import com.example.data.repository.SupabaseJsonMappers.slugify
 import com.example.data.repository.SupabaseJsonMappers.toAuthor
 import com.example.data.repository.SupabaseJsonMappers.toBanner
@@ -14,6 +16,7 @@ import com.example.data.repository.SupabaseJsonMappers.toMedia
 import com.example.data.repository.SupabaseJsonMappers.toNovel
 import com.example.data.repository.SupabaseJsonMappers.toPage
 import com.example.data.repository.SupabaseJsonMappers.toRevision
+import com.example.data.repository.SupabaseJsonMappers.toSiteEvent
 import com.example.domain.model.*
 import java.net.URLEncoder
 import org.json.JSONObject
@@ -25,38 +28,43 @@ class CmsContentRepository(
     private fun enc(v: String): String = URLEncoder.encode(v, "UTF-8")
 
     // -------------------------------------------------------------------------
-    // Novels
+    // Novels (tabel novels proyek Nara Novel)
     // -------------------------------------------------------------------------
     suspend fun getNovels(): List<Novel> {
-        val arr = client.getArray("novels?order=updated_at.desc")
+        val arr = client.getArray("novels?select=*,chapters(id)&status=eq.approved&order=created_at.desc")
         return (0 until arr.length()).map { toNovel(arr.getJSONObject(it)) }
     }
 
+    /** Hanya UPDATE. Novel baru dibuat lewat website, bukan dari CMS. */
     suspend fun saveNovel(novel: Novel): Novel {
-        val payload = novelToJson(novel)
-        val saved = if (novel.id.isBlank()) {
-            client.insertObject("novels", payload)
-        } else {
-            val arr = client.updateByQuery("novels?id=eq.${enc(novel.id)}", payload)
-            if (arr.length() > 0) arr.getJSONObject(0) else payload
+        if (novel.id.isBlank()) {
+            throw IllegalArgumentException("Novel baru dibuat lewat website, bukan dari CMS.")
         }
+        val payload = novelToJson(novel)
+        val arr = client.updateByQuery("novels?id=eq.${enc(novel.id)}", payload)
+        val saved = if (arr.length() > 0) arr.getJSONObject(0) else payload
         val res = toNovel(saved)
-        controlRepo.logActivity(if (novel.id.isBlank()) "create" else "update", "novel", res.id, newData = payload)
+        controlRepo.logActivity("update", "novel", res.id, newData = payload)
         controlRepo.saveRevision("novel", res.id, payload, "Saved novel: ${res.title}")
         return res
     }
 
     suspend fun deleteNovel(id: String) {
+        // Bersihkan anak (komentar/bookmark/like) dulu supaya hapus tidak
+        // gagal karena foreign key; abaikan bila gagal.
+        for (table in listOf("comments", "bookmarks", "likes")) {
+            runCatching { client.deleteByQuery("$table?novel_id=eq.${enc(id)}") }
+        }
         client.deleteByQuery("novels?id=eq.${enc(id)}")
         controlRepo.logActivity("delete", "novel", id)
     }
 
     // -------------------------------------------------------------------------
-    // Chapters
+    // Chapters (tabel chapters proyek Nara Novel)
     // -------------------------------------------------------------------------
     suspend fun getChapters(novelId: String? = null): List<Chapter> {
         val query = if (novelId.isNullOrBlank()) {
-            "chapters?order=updated_at.desc&limit=100"
+            "chapters?order=created_at.desc&limit=100"
         } else {
             "chapters?novel_id=eq.${enc(novelId)}&order=chapter_number.asc"
         }
@@ -65,11 +73,22 @@ class CmsContentRepository(
     }
 
     suspend fun saveChapter(chapter: Chapter): Chapter {
+        val words = chapter.content.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+        if (words < 1000) {
+            throw IllegalArgumentException("Isi bab minimal 1.000 kata.")
+        }
         val payload = chapterToJson(chapter)
         val saved = if (chapter.id.isBlank()) {
+            val existing = getChapters(chapter.novelId)
+            val nextNumber = (existing.maxOfOrNull { it.chapterNumber } ?: 0) + 1
+            payload.put("chapter_number", nextNumber)
             client.insertObject("chapters", payload)
         } else {
-            val arr = client.updateByQuery("chapters?id=eq.${enc(chapter.id)}", payload)
+            // Update hanya judul + isi.
+            val update = JSONObject()
+                .put("title", chapter.title.trim())
+                .put("content", chapter.content)
+            val arr = client.updateByQuery("chapters?id=eq.${enc(chapter.id)}", update)
             if (arr.length() > 0) arr.getJSONObject(0) else payload
         }
         val res = toChapter(saved)
@@ -84,36 +103,103 @@ class CmsContentRepository(
     }
 
     // -------------------------------------------------------------------------
-    // Authors, Genres, Categories
+    // Authors (tabel authors proyek Nara Novel)
     // -------------------------------------------------------------------------
     suspend fun getAuthors(): List<Author> {
-        val arr = client.getArray("authors?order=name.asc")
-        return (0 until arr.length()).map { toAuthor(arr.getJSONObject(it)) }
+        val arr = client.getArray("authors?select=id,username,display_name,bio&order=display_name.asc")
+        val novels = getNovels()
+        val counts = mutableMapOf<String, Pair<Int, Int>>()
+        for (n in novels) {
+            val key = n.authorId.orEmpty()
+            val cur = counts[key] ?: (0 to 0)
+            counts[key] = (cur.first + 1) to (cur.second + n.chapterCount)
+        }
+        return (0 until arr.length()).map { idx ->
+            val a = toAuthor(arr.getJSONObject(idx))
+            val c = counts[a.id] ?: (0 to 0)
+            a.copy(novelCount = c.first, chapterCount = c.second)
+        }
     }
 
+    /** Hanya UPDATE lewat API admin Edge Function (tabel authors tidak punya policy tulis langsung). */
     suspend fun saveAuthor(author: Author): Author {
-        val social = runCatching { JSONObject(author.socialLinksJson.ifBlank { "{}" }) }.getOrElse { JSONObject() }
-        val payload = JSONObject().apply {
-            put("name", author.name.trim())
-            put("slug", author.slug.ifBlank { slugify(author.name) })
-            put("avatar_url", author.avatarUrl.trim())
-            put("bio", author.bio.trim())
-            put("website", author.website.trim())
-            put("social_links", social)
-            put("is_active", author.isActive)
+        if (author.id.isBlank()) {
+            throw IllegalArgumentException("Penulis baru dibuat lewat pendaftaran di website.")
         }
-        val saved = if (author.id.isBlank()) client.insertObject("authors", payload)
-        else client.updateByQuery("authors?id=eq.${enc(author.id)}", payload).let {
-            if (it.length() > 0) it.getJSONObject(0) else payload
-        }
-        val res = toAuthor(saved)
-        controlRepo.logActivity(if (author.id.isBlank()) "create" else "update", "author", res.id, newData = payload)
+        val adminId = controlRepo.currentAdminAuthorId()
+        client.adminAuthorUpdate(adminId, author.id, author.displayName, author.bio)
+        val res = author.copy()
+        controlRepo.logActivity("update", "author", res.id)
         return res
     }
 
     suspend fun deleteAuthor(id: String) {
-        client.deleteByQuery("authors?id=eq.${enc(id)}")
+        val adminId = controlRepo.currentAdminAuthorId()
+        client.adminAuthorDelete(adminId, id)
         controlRepo.logActivity("delete", "author", id)
+    }
+
+    // -------------------------------------------------------------------------
+    // Banners & Events (tabel site_banners / site_events proyek Nara Novel)
+    // -------------------------------------------------------------------------
+    suspend fun getBanners(): List<Banner> {
+        val arr = client.getArray("site_banners?order=sort_order.asc")
+        return (0 until arr.length()).map { toBanner(arr.getJSONObject(it)) }
+    }
+
+    suspend fun saveBanner(banner: Banner): Banner {
+        val payload = bannerToJson(banner)
+        val saved = if (banner.id.isBlank()) {
+            client.insertObject("site_banners", payload)
+        } else {
+            val arr = client.updateByQuery("site_banners?id=eq.${enc(banner.id)}", payload)
+            if (arr.length() > 0) arr.getJSONObject(0) else payload
+        }
+        val res = toBanner(saved)
+        controlRepo.logActivity(if (banner.id.isBlank()) "create" else "update", "banner", res.id, newData = payload)
+        return res
+    }
+
+    suspend fun reorderBanners(banners: List<Banner>) {
+        banners.forEachIndexed { idx, b ->
+            client.updateByQuery("site_banners?id=eq.${enc(b.id)}", JSONObject().put("sort_order", idx + 1))
+        }
+        controlRepo.logActivity("reorder", "banner", "batch", newData = JSONObject().put("count", banners.size))
+    }
+
+    suspend fun deleteBanner(id: String) {
+        client.deleteByQuery("site_banners?id=eq.${enc(id)}")
+        controlRepo.logActivity("delete", "banner", id)
+    }
+
+    suspend fun getEvents(): List<SiteEvent> {
+        val arr = client.getArray("site_events?order=sort_order.asc")
+        return (0 until arr.length()).map { toSiteEvent(arr.getJSONObject(it)) }
+    }
+
+    suspend fun saveEvent(event: SiteEvent): SiteEvent {
+        val payload = siteEventToJson(event)
+        val saved = if (event.id.isBlank()) {
+            client.insertObject("site_events", payload)
+        } else {
+            val arr = client.updateByQuery("site_events?id=eq.${enc(event.id)}", payload)
+            if (arr.length() > 0) arr.getJSONObject(0) else payload
+        }
+        val res = toSiteEvent(saved)
+        controlRepo.logActivity(if (event.id.isBlank()) "create" else "update", "event", res.id, newData = payload)
+        return res
+    }
+
+    suspend fun deleteEvent(id: String) {
+        client.deleteByQuery("site_events?id=eq.${enc(id)}")
+        controlRepo.logActivity("delete", "event", id)
+    }
+
+    /** Unggah gambar langsung ke bucket Storage "covers" (Nara Novel). */
+    suspend fun uploadCoverImage(fileName: String, mimeType: String, bytes: ByteArray): String {
+        val cleanName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val storagePath = "${System.currentTimeMillis()}_$cleanName"
+        return client.uploadStorageObject("covers", storagePath, bytes, mimeType, upsert = true)
     }
 
     suspend fun getGenres(): List<Genre> {
@@ -328,6 +414,7 @@ class CmsContentRepository(
         controlRepo.logActivity("restore_revision", revision.entityType, revision.entityId, newData = snap)
     }
 
+    /** Pencarian global hanya di tabel asli Nara Novel. */
     suspend fun globalSearch(query: String, routeMap: Map<String, String>): List<GlobalSearchResult> {
         val q = query.trim()
         if (q.length < 2) return emptyList()
@@ -335,59 +422,38 @@ class CmsContentRepository(
         val results = mutableListOf<GlobalSearchResult>()
 
         runCatching {
-            val novels = client.getArray("novels?title=ilike.$pattern&limit=5")
+            val novels = client.getArray("novels?title=ilike.$pattern&status=eq.approved&limit=5")
             for (i in 0 until novels.length()) {
                 val n = toNovel(novels.getJSONObject(i))
-                results += GlobalSearchResult("Novel", n.id, n.title, "${n.publicationState} • ${n.status}", routeMap["novels"] ?: "novels")
+                results += GlobalSearchResult("Novel", n.id, n.title, "${n.novelStatus} • ${n.readCount} baca", routeMap["novels"] ?: "novels")
             }
         }
         runCatching {
             val chapters = client.getArray("chapters?title=ilike.$pattern&limit=5")
             for (i in 0 until chapters.length()) {
                 val c = toChapter(chapters.getJSONObject(i))
-                results += GlobalSearchResult("Chapter", c.id, "Ch.${c.chapterNumber}: ${c.title}", c.status, routeMap["chapters"] ?: "chapters")
+                results += GlobalSearchResult("Chapter", c.id, "Bab ${c.chapterNumber}: ${c.title}", c.status, "chapters/${c.novelId}")
             }
         }
         runCatching {
-            val authors = client.getArray("authors?name=ilike.$pattern&limit=4")
+            val authors = client.getArray("authors?display_name=ilike.$pattern&limit=4")
             for (i in 0 until authors.length()) {
                 val a = toAuthor(authors.getJSONObject(i))
-                results += GlobalSearchResult("Author", a.id, a.name, a.slug, routeMap["authors"] ?: "authors")
+                results += GlobalSearchResult("Author", a.id, a.displayName, "@${a.username}", routeMap["authors"] ?: "authors")
             }
         }
         runCatching {
-            val genres = client.getArray("genres?name=ilike.$pattern&limit=4")
-            for (i in 0 until genres.length()) {
-                val g = toGenre(genres.getJSONObject(i))
-                results += GlobalSearchResult("Genre", g.id, g.name, g.slug, routeMap["genres"] ?: "genres")
-            }
-        }
-        runCatching {
-            val pages = client.getArray("pages?title=ilike.$pattern&limit=4")
-            for (i in 0 until pages.length()) {
-                val p = toPage(pages.getJSONObject(i))
-                results += GlobalSearchResult("Page", p.id, p.title, "/${p.slug}", routeMap["pages"] ?: "pages")
-            }
-        }
-        runCatching {
-            val banners = client.getArray("banners?title=ilike.$pattern&limit=4")
+            val banners = client.getArray("site_banners?title=ilike.$pattern&limit=4")
             for (i in 0 until banners.length()) {
                 val b = toBanner(banners.getJSONObject(i))
-                results += GlobalSearchResult("Banner", b.id, b.title, b.position, routeMap["banners"] ?: "banners")
+                results += GlobalSearchResult("Banner", b.id, b.title, b.badge, routeMap["banners"] ?: "banners")
             }
         }
         runCatching {
-            val media = client.getArray("media?file_name=ilike.$pattern&limit=4")
-            for (i in 0 until media.length()) {
-                val m = toMedia(media.getJSONObject(i))
-                results += GlobalSearchResult("Media", m.id, m.fileName, m.bucket, routeMap["media"] ?: "media")
-            }
-        }
-        runCatching {
-            val content = client.getArray("site_content?content_key=ilike.$pattern&limit=4")
-            for (i in 0 until content.length()) {
-                val s = SupabaseJsonMappers.toSiteContent(content.getJSONObject(i))
-                results += GlobalSearchResult("Setting", s.id, s.contentKey, s.contentValue, routeMap["site_content"] ?: "site_content")
+            val events = client.getArray("site_events?title=ilike.$pattern&limit=4")
+            for (i in 0 until events.length()) {
+                val e = toSiteEvent(events.getJSONObject(i))
+                results += GlobalSearchResult("Event", e.id, e.title, e.body.take(80), routeMap["events"] ?: "events")
             }
         }
         return results
