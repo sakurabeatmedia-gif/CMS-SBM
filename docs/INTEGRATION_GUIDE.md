@@ -1,5 +1,23 @@
 # NovelCMS — Supabase & Existing Website Integration Guide
 
+> ⚠️ **PERINGATAN — BACA DULU**
+>
+> Migrasi di `supabase/migrations/` (001–004) adalah **scaffold generik dari
+> Google AI Studio dan TIDAK BOLEH dijalankan** ke proyek Nara Novel.
+> Skema database Nara Novel sudah ada dan berbeda total (tidak ada Supabase
+> Auth, tidak ada tabel `profiles`/`roles`/`permissions`/`site_settings`/
+> `site_content`/`homepage_sections`/`media`/`pages`/`menus`/
+> `advertisements`/`announcements`/`revisions`/`activity_logs`/`genres`/
+> `categories`, dan tidak ada fungsi `has_permission()`).
+>
+> Aplikasi ini terhubung ke **proyek Supabase Nara Novel yang sudah ada**
+> (https://omjfsrkzhmmfwxhrpvww.supabase.co) dan memakai tabel aslinya:
+> `authors`, `novels`, `chapters`, `site_banners`, `site_events`, dan
+> bucket Storage `covers`.
+>
+> Login memakai **akun pemilik (Fikri)** — Nama + Kata Sandi dari tabel
+> `authors` — **bukan Supabase Auth**.
+
 ## Architecture
 ```
 NovelCMS (Admin Control Panel)
