@@ -20,17 +20,22 @@ import com.example.domain.model.Banner
 import com.example.ui.components.*
 import com.example.ui.viewmodel.CmsDataViewModel
 
+/** Target tombol banner di situs Nara Novel. */
+val BANNER_TARGETS = listOf("beranda", "jelajahi", "peringkat", "event", "tulis", "perpustakaan", "akun")
+
+/**
+ * Kelola banner beranda Nara Novel (tabel site_banners).
+ * Judul boleh berisi baris baru (Enter).
+ */
 @Composable
 fun BannersScreen(dataVm: CmsDataViewModel) {
     val banners by dataVm.banners.collectAsState()
-    val mediaAssets by dataVm.mediaAssets.collectAsState()
     val loading by dataVm.loading.collectAsState()
     var editing by remember { mutableStateOf<Banner?>(null) }
     var deleteTarget by remember { mutableStateOf<Banner?>(null) }
 
     LaunchedEffect(Unit) {
         dataVm.loadBanners()
-        dataVm.loadMedia()
     }
 
     LazyColumn(
@@ -40,13 +45,13 @@ fun BannersScreen(dataVm: CmsDataViewModel) {
     ) {
         item {
             CmsSectionHeader(
-                title = "Banner Manager",
-                subtitle = "Control scheduled desktop & mobile promotional banners on your website",
+                title = "Banner",
+                subtitle = "Kelola slide banner beranda novel.sbmedia.my.id",
                 action = {
-                    Button(onClick = { editing = Banner(displayOrder = banners.size + 1) }) {
+                    Button(onClick = { editing = Banner(sortOrder = banners.size + 1) }) {
                         Icon(Icons.Outlined.Add, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Add Banner")
+                        Text("Tambah Banner")
                     }
                 }
             )
@@ -57,8 +62,8 @@ fun BannersScreen(dataVm: CmsDataViewModel) {
             item {
                 EmptyStateCard(
                     icon = Icons.Outlined.ViewCarousel,
-                    title = "No banners configured",
-                    message = "Upload banners to Supabase Storage and assign target URLs & positions."
+                    title = "Belum ada banner",
+                    message = "Tambah banner pertama untuk beranda website."
                 )
             }
         } else {
@@ -86,13 +91,21 @@ fun BannersScreen(dataVm: CmsDataViewModel) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                if (b.badge.isNotBlank()) {
+                                    Text(b.badge, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                }
                                 Text(b.title, style = MaterialTheme.typography.titleMedium)
+                                if (b.subtitle.isNotBlank()) {
+                                    Text(b.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                                 Text(
-                                    "Pos: ${b.position} • Device: ${b.deviceTarget} • Order #${idx + 1}",
+                                    "Tombol: ${b.btn1Text} → ${b.btn1Target}" +
+                                        (if (b.btn2Text.isNotBlank()) " • ${b.btn2Text} → ${b.btn2Target}" else "") +
+                                        " • Urutan #${b.sortOrder}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                StatusPill(if (b.isActive) "Active" else "Paused", b.isActive)
+                                StatusPill(if (b.isActive) "Aktif" else "Nonaktif", b.isActive)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Switch(
@@ -122,125 +135,131 @@ fun BannersScreen(dataVm: CmsDataViewModel) {
     }
 
     editing?.let { target ->
-        var title by remember { mutableStateOf(target.title) }
-        var imageUrl by remember { mutableStateOf(target.imageUrl) }
-        var mobileUrl by remember { mutableStateOf(target.mobileImageUrl) }
-        var targetUrl by remember { mutableStateOf(target.targetUrl) }
-        var position by remember { mutableStateOf(target.position) }
-        var device by remember { mutableStateOf(target.deviceTarget) }
-        var order by remember { mutableStateOf(target.displayOrder.toString()) }
-        var startDate by remember { mutableStateOf(target.startDate.orEmpty()) }
-        var endDate by remember { mutableStateOf(target.endDate.orEmpty()) }
-        var pickForMobile by remember { mutableStateOf<Boolean?>(null) }
-
-        Dialog(onDismissRequest = { editing = null }) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 680.dp),
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Text(if (target.id.isBlank()) "Create Banner" else "Edit Banner", style = MaterialTheme.typography.titleLarge)
-                    Spacer(Modifier.height(10.dp))
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Banner Title *") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = imageUrl, onValueChange = { imageUrl = it }, label = { Text("Desktop Image URL *") }, modifier = Modifier.fillMaxWidth())
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MediaUploadPickerButton(
-                                label = "Upload Desktop",
-                                onImagePicked = { name, mime, bytes ->
-                                    dataVm.uploadMedia("banners", "desktop", name, mime, bytes, title) { asset ->
-                                        imageUrl = asset.publicUrl
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedButton(onClick = { pickForMobile = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Library") }
-                        }
-                        OutlinedTextField(value = mobileUrl, onValueChange = { mobileUrl = it }, label = { Text("Mobile Image URL (optional)") }, modifier = Modifier.fillMaxWidth())
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MediaUploadPickerButton(
-                                label = "Upload Mobile",
-                                onImagePicked = { name, mime, bytes ->
-                                    dataVm.uploadMedia("banners", "mobile", name, mime, bytes, title) { asset ->
-                                        mobileUrl = asset.publicUrl
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedButton(onClick = { pickForMobile = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Library") }
-                        }
-                        OutlinedTextField(value = targetUrl, onValueChange = { targetUrl = it }, label = { Text("Target Link URL") }, modifier = Modifier.fillMaxWidth())
-                        Text("Position", style = MaterialTheme.typography.labelLarge)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("hero", "top", "middle", "sidebar", "footer").forEach { pos ->
-                                FilterChip(selected = position == pos, onClick = { position = pos }, label = { Text(pos) })
-                            }
-                        }
-                        Text("Device Target", style = MaterialTheme.typography.labelLarge)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("all", "desktop", "mobile").forEach { d ->
-                                FilterChip(selected = device == d, onClick = { device = d }, label = { Text(d) })
-                            }
-                        }
-                        OutlinedTextField(value = order, onValueChange = { order = it.filter { c -> c.isDigit() } }, label = { Text("Display Order") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = startDate, onValueChange = { startDate = it }, label = { Text("Start Date ISO (optional)") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = endDate, onValueChange = { endDate = it }, label = { Text("End Date ISO (optional)") }, modifier = Modifier.fillMaxWidth())
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { editing = null }) { Text("Cancel") }
-                        Button(
-                            enabled = title.isNotBlank() && imageUrl.isNotBlank(),
-                            onClick = {
-                                dataVm.saveBanner(
-                                    target.copy(
-                                        title = title,
-                                        imageUrl = imageUrl,
-                                        mobileImageUrl = mobileUrl,
-                                        targetUrl = targetUrl,
-                                        position = position,
-                                        deviceTarget = device,
-                                        displayOrder = order.toIntOrNull() ?: 0,
-                                        startDate = startDate.ifBlank { null },
-                                        endDate = endDate.ifBlank { null }
-                                    )
-                                )
-                                editing = null
-                            }
-                        ) { Text("Save Banner") }
-                    }
-                }
-            }
-
-            pickForMobile?.let { forMobile ->
-                MediaPickerDialog(
-                    assets = mediaAssets,
-                    onSelectUrl = { url ->
-                        if (forMobile) mobileUrl = url else imageUrl = url
-                    },
-                    onDismiss = { pickForMobile = null }
-                )
-            }
-        }
+        BannerEditorDialog(
+            initial = target,
+            onUploadImage = { fileName, mime, bytes, onUrl ->
+                dataVm.uploadCover(fileName, mime, bytes) { url -> onUrl(url) }
+            },
+            onSave = { updated ->
+                dataVm.saveBanner(updated)
+                editing = null
+            },
+            onDismiss = { editing = null }
+        )
     }
 
     deleteTarget?.let { target ->
         ConfirmDeleteDialog(
-            title = "Delete Banner?",
-            message = "Remove banner '${target.title}' from Supabase?",
+            title = "Hapus Banner?",
+            message = "Hapus banner '${target.title}' dari Supabase?",
             onConfirm = {
                 dataVm.deleteBanner(target.id)
                 deleteTarget = null
             },
             onDismiss = { deleteTarget = null }
         )
+    }
+}
+
+@Composable
+private fun BannerEditorDialog(
+    initial: Banner,
+    onUploadImage: (String, String, ByteArray, (String) -> Unit) -> Unit,
+    onSave: (Banner) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var badge by remember { mutableStateOf(initial.badge) }
+    var title by remember { mutableStateOf(initial.title) }
+    var subtitle by remember { mutableStateOf(initial.subtitle) }
+    var imageUrl by remember { mutableStateOf(initial.imageUrl) }
+    var btn1Text by remember { mutableStateOf(initial.btn1Text) }
+    var btn1Target by remember { mutableStateOf(initial.btn1Target) }
+    var btn2Text by remember { mutableStateOf(initial.btn2Text) }
+    var btn2Target by remember { mutableStateOf(initial.btn2Target) }
+    var order by remember { mutableStateOf(initial.sortOrder.toString()) }
+    var isActive by remember { mutableStateOf(initial.isActive) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 680.dp),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text(if (initial.id.isBlank()) "Tambah Banner" else "Edit Banner", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(value = badge, onValueChange = { badge = it }, label = { Text("Badge") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Judul * (baris baru = Enter)") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = subtitle, onValueChange = { subtitle = it }, label = { Text("Subjudul") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = imageUrl, onValueChange = { imageUrl = it }, label = { Text("URL Gambar *") }, modifier = Modifier.fillMaxWidth())
+                    MediaUploadPickerButton(
+                        label = "Unggah Gambar",
+                        onImagePicked = { name, mime, bytes ->
+                            onUploadImage(name, mime, bytes) { url -> imageUrl = url }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(value = btn1Text, onValueChange = { btn1Text = it }, label = { Text("Tombol 1") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Target Tombol 1", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        BANNER_TARGETS.forEach { t ->
+                            FilterChip(selected = btn1Target == t, onClick = { btn1Target = t }, label = { Text(t) })
+                        }
+                    }
+                    OutlinedTextField(value = btn2Text, onValueChange = { btn2Text = it }, label = { Text("Tombol 2 (boleh kosong)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Target Tombol 2", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        BANNER_TARGETS.forEach { t ->
+                            FilterChip(selected = btn2Target == t, onClick = { btn2Target = t }, label = { Text(t) })
+                        }
+                    }
+                    OutlinedTextField(value = order, onValueChange = { order = it.filter { c -> c.isDigit() } }, label = { Text("Urutan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(checked = isActive, onCheckedChange = { isActive = it })
+                        Spacer(Modifier.width(8.dp))
+                        Text("Aktif")
+                    }
+                    if (error != null) {
+                        Text(error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("Batal") }
+                    Button(
+                        enabled = title.isNotBlank(),
+                        onClick = {
+                            if (imageUrl.isBlank()) {
+                                error = "Gambar wajib diisi (URL atau unggah)."
+                                return@Button
+                            }
+                            onSave(
+                                initial.copy(
+                                    badge = badge.trim(),
+                                    title = title.trim(),
+                                    subtitle = subtitle.trim(),
+                                    imageUrl = imageUrl.trim(),
+                                    btn1Text = btn1Text.trim(),
+                                    btn1Target = btn1Target,
+                                    btn2Text = btn2Text.trim(),
+                                    btn2Target = btn2Target,
+                                    sortOrder = order.toIntOrNull() ?: 0,
+                                    isActive = isActive
+                                )
+                            )
+                        }
+                    ) { Text("Simpan") }
+                }
+            }
+        }
     }
 }
