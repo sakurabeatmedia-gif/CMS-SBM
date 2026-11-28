@@ -16,7 +16,6 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.model.SiteSettings
 import com.example.ui.components.CmsSectionHeader
 import com.example.ui.components.CmsStatCard
-import com.example.ui.components.ContentGrowthChart
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatusPill
 import com.example.ui.navigation.CmsDestination
@@ -43,8 +42,8 @@ fun DashboardScreen(
     ) {
         item {
             CmsSectionHeader(
-                title = "CMS Command Dashboard",
-                subtitle = "Live telemetry & content state controlling your web novel website",
+                title = "Dashboard",
+                subtitle = "Ringkasan Nara Novel dari Supabase",
                 action = {
                     FilledTonalButton(
                         onClick = { dataVm.loadDashboard() },
@@ -78,40 +77,32 @@ fun DashboardScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            siteSettings.siteName.ifBlank { "Existing Novel Website" },
+                            siteSettings.siteName.ifBlank { "Nara Novel" },
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            "Config v${siteSettings.configVersion} • ${if (siteSettings.maintenanceMode) "MAINTENANCE ACTIVE" else "Public Website Live"}",
+                            "novel.sbmedia.my.id • Public Website Live",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatusPill(
-                            text = if (realtimeConnected) "Realtime Sync" else "REST Mode",
-                            active = realtimeConnected
-                        )
-                        OutlinedButton(onClick = { onNavigate(CmsDestination.WebsiteControl.route) }) {
-                            Text("Control")
-                        }
-                    }
+                    StatusPill(
+                        text = if (realtimeConnected) "Realtime Sync" else "REST Mode",
+                        active = realtimeConnected
+                    )
                 }
             }
         }
 
-        // Stats Grid (Responsive 2 or 3 columns via FlowRow / nested Rows)
+        // Stats Grid
         item {
             val cards = listOf(
-                Triple("Novels", stats.totalNovels.toString(), Icons.Outlined.MenuBook to CmsDestination.Novels.route),
-                Triple("Chapters", stats.totalChapters.toString(), Icons.Outlined.Article to CmsDestination.Chapters.route),
-                Triple("Authors", stats.totalAuthors.toString(), Icons.Outlined.PersonOutline to CmsDestination.AuthorsGenres.route),
-                Triple("Genres", stats.totalGenres.toString(), Icons.Outlined.Sell to CmsDestination.AuthorsGenres.route),
-                Triple("Users", stats.totalUsers.toString(), Icons.Outlined.Group to CmsDestination.UsersRoles.route),
-                Triple("Comments", stats.totalComments.toString(), Icons.Outlined.Forum to CmsDestination.PagesComments.route),
-                Triple("Banners", stats.totalBanners.toString(), Icons.Outlined.ViewCarousel to CmsDestination.Banners.route),
-                Triple("Media", stats.totalMedia.toString(), Icons.Outlined.PermMedia to CmsDestination.MediaLibrary.route),
-                Triple("Total Views", stats.totalViews.toString(), Icons.Outlined.Visibility to CmsDestination.Novels.route)
+                Triple("Novel", stats.totalNovels.toString(), Icons.Outlined.MenuBook to CmsDestination.Novels.route),
+                Triple("Bab", stats.totalChapters.toString(), Icons.Outlined.Article to CmsDestination.Novels.route),
+                Triple("Penulis", stats.totalAuthors.toString(), Icons.Outlined.PersonOutline to CmsDestination.AuthorsGenres.route),
+                Triple("Banner", stats.totalBanners.toString(), Icons.Outlined.ViewCarousel to CmsDestination.Banners.route),
+                Triple("Event", stats.totalEvents.toString(), Icons.Outlined.Event to CmsDestination.Events.route),
+                Triple("Total Baca", stats.totalViews.toString(), Icons.Outlined.Visibility to CmsDestination.Novels.route)
             )
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 cards.chunked(3).forEach { rowItems ->
@@ -137,11 +128,6 @@ fun DashboardScreen(
             }
         }
 
-        // Content Growth Chart
-        item {
-            ContentGrowthChart(series = stats.growthSeries)
-        }
-
         // Latest Novels
         item {
             Surface(
@@ -155,14 +141,14 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Latest Novels", style = MaterialTheme.typography.titleMedium)
-                        TextButton(onClick = { onNavigate(CmsDestination.Novels.route) }) { Text("Manage All") }
+                        Text("Novel Terbaru", style = MaterialTheme.typography.titleMedium)
+                        TextButton(onClick = { onNavigate(CmsDestination.Novels.route) }) { Text("Kelola Semua") }
                     }
                     if (stats.latestNovels.isEmpty()) {
                         EmptyStateCard(
                             icon = Icons.Outlined.MenuBook,
-                            title = "No novels in Supabase yet",
-                            message = "Create your first novel in Content → Novels."
+                            title = "Belum ada novel di Supabase",
+                            message = "Novel baru dibuat lewat website (menu Tulis)."
                         )
                     } else {
                         stats.latestNovels.forEach { novel ->
@@ -174,14 +160,14 @@ fun DashboardScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(novel.title, style = MaterialTheme.typography.bodyLarge)
                                     Text(
-                                        "${novel.status} • ${novel.views} views",
+                                        "${novel.authorName} • ${novel.novelStatus} • ${novel.readCount} baca • ${novel.chapterCount} bab",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 StatusPill(
-                                    text = novel.publicationState,
-                                    active = novel.publicationState == "published"
+                                    text = novel.novelStatus,
+                                    active = novel.novelStatus == "Berlanjut"
                                 )
                             }
                             HorizontalDivider()
@@ -204,12 +190,12 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Latest Chapters", style = MaterialTheme.typography.titleMedium)
-                        TextButton(onClick = { onNavigate(CmsDestination.Chapters.route) }) { Text("Open Editor") }
+                        Text("Bab Terbaru", style = MaterialTheme.typography.titleMedium)
+                        TextButton(onClick = { onNavigate(CmsDestination.Novels.route) }) { Text("Buka Editor") }
                     }
                     if (stats.latestChapters.isEmpty()) {
                         Text(
-                            "No chapters published or drafted yet.",
+                            "Belum ada bab.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -221,64 +207,14 @@ fun DashboardScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("Ch.${ch.chapterNumber}: ${ch.title}", style = MaterialTheme.typography.bodyMedium)
+                                    Text("Bab ${ch.chapterNumber}: ${ch.title}", style = MaterialTheme.typography.bodyMedium)
                                     Text(
-                                        "${ch.wordCount} words",
+                                        "${ch.wordCount} kata",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                StatusPill(text = ch.status, active = ch.status == "published")
-                            }
-                            HorizontalDivider()
-                        }
-                    }
-                }
-            }
-        }
-
-        // Recent Admin Activity
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = MaterialTheme.shapes.medium,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Recent Admin Activity", style = MaterialTheme.typography.titleMedium)
-                        TextButton(onClick = { onNavigate(CmsDestination.SystemLogsBackup.route) }) { Text("Full Audit Log") }
-                    }
-                    if (stats.recentLogs.isEmpty()) {
-                        Text(
-                            "Activity logs will record automatically as admins edit CMS data.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        stats.recentLogs.forEach { log ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("${log.action.uppercase()} • ${log.entityType}", style = MaterialTheme.typography.labelLarge)
-                                    Text(
-                                        log.actorEmail.ifBlank { "Staff" },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Text(
-                                    log.createdAt.take(16).replace("T", " "),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                StatusPill(text = ch.status, active = ch.status == "approved")
                             }
                             HorizontalDivider()
                         }
