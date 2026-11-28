@@ -1,0 +1,6 @@
+{
+  "name": "NovelCMS",
+  "description": "Admin CMS Control Panel for managing an existing web novel platform via Supabase (PostgreSQL, Auth, Storage, Realtime, RLS).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

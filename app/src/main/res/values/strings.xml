@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">NovelCMS</string>
+    <string name="cms_subtitle">Existing Website Control Plane • Supabase Backend</string>
+    <string name="login_title">Admin Sign In</string>
+    <string name="login_email_label">Admin Email</string>
+    <string name="login_password_label">Password</string>
+    <string name="login_button">Sign In to CMS</string>
+    <string name="forgot_password">Forgot Password?</string>
+    <string name="reset_password_title">Reset Password</string>
+    <string name="logout_button">Sign Out</string>
+    <string name="supabase_not_configured">Supabase credentials not configured. Set SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets.</string>
+    <string name="search_hint">Search novels, chapters, authors, settings… (Ctrl+K)</string>
+    <string name="maintenance_warning">Maintenance Mode is ACTIVE on the public novel website.</string>
+    <string name="custom_code_warning">Security Notice: Custom CSS, Header, and Footer snippets are stored in Supabase and rendered by your website. Never paste untrusted scripts.</string>
+    <string name="action_save_draft">Save Draft</string>
+    <string name="action_preview">Preview</string>
+    <string name="action_publish">Publish</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_confirm">Confirm</string>
+</resources>
