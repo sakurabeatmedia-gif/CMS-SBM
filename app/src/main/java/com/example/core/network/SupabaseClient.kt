@@ -3,6 +3,8 @@ package com.example.core.network
 import com.example.core.auth.SessionManager
 import com.example.core.auth.StoredAuthSession
 import com.example.core.config.SupabaseConfig
+import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +37,14 @@ data class RealtimeEvent(
 
 class SupabaseException(message: String, val code: Int = 0) : Exception(message)
 
+/**
+ * Klien Supabase LANGSUNG untuk proyek Nara Novel yang sudah ada.
+ *
+ * TIDAK ADA Supabase Auth di proyek ini. Login memakai tabel authors
+ * (Nama + Kata Sandi, hash SHA-256 dari salt + password), dan semua
+ * panggilan REST/Storage memakai kunci anon sebagai Authorization
+ * Bearer. Admin CMS hanya username "fikri".
+ */
 class SupabaseClient(private val sessionManager: SessionManager) {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -55,125 +65,110 @@ class SupabaseClient(private val sessionManager: SessionManager) {
     private val _realtimeEvents = MutableSharedFlow<RealtimeEvent>(extraBufferCapacity = 32)
     val realtimeEvents: SharedFlow<RealtimeEvent> = _realtimeEvents.asSharedFlow()
 
-    private fun requireConfigured() {
-        if (!SupabaseConfig.isConfigured) {
-            throw SupabaseException(
-                "Supabase is not configured. Set SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets."
-            )
+    companion object {
+        const val ADMIN_USERNAME = "fikri"
+        const val MIN_CHAPTER_WORDS = 1000
+
+        /** Username = slug nama: huruf kecil, non-alnum jadi '-', trim '-'. */
+        fun slugifyOwnerName(name: String): String =
+            name.trim().lowercase()
+                .replace(Regex("[^a-z0-9]+"), "-")
+                .trim('-')
+
+        fun sha256Hex(input: String): String {
+            val bytes = MessageDigest.getInstance("SHA-256")
+                .digest(input.toByteArray(Charsets.UTF_8))
+            return bytes.joinToString("") { "%02x".format(it) }
         }
     }
 
+    private fun requireConfigured() {
+        if (!SupabaseConfig.isConfigured) {
+            throw SupabaseException("Supabase is not configured.")
+        }
+    }
+
+    private fun enc(v: String): String = URLEncoder.encode(v, "UTF-8")
+
     // -------------------------------------------------------------------------
-    // Authentication (/auth/v1/*)
+    // Login pemilik (langsung ke tabel authors, tanpa Supabase Auth)
     // -------------------------------------------------------------------------
-    suspend fun signInWithPassword(email: String, password: String): StoredAuthSession =
+    suspend fun signInAsOwner(name: String, password: String): StoredAuthSession =
         withContext(Dispatchers.IO) {
             requireConfigured()
-            val payload = JSONObject()
-                .put("email", email.trim())
-                .put("password", password)
-            val req = Request.Builder()
-                .url(SupabaseConfig.authUrl("token?grant_type=password"))
-                .addHeader("apikey", SupabaseConfig.anonKey)
-                .addHeader("Content-Type", "application/json")
-                .post(payload.toString().toRequestBody(jsonMediaType))
-                .build()
-
-            val bodyStr = executeOrThrow(req)
-            val json = JSONObject(bodyStr)
-            val user = json.optJSONObject("user")
-            val session = StoredAuthSession(
-                accessToken = json.optString("access_token"),
-                refreshToken = json.optString("refresh_token"),
-                expiresAtSec = json.optLong("expires_at", System.currentTimeMillis() / 1000 + 3600),
-                userId = user?.optString("id").orEmpty(),
-                email = user?.optString("email").orEmpty()
+            val username = slugifyOwnerName(name)
+            if (username.isBlank()) throw SupabaseException("Nama tidak valid.")
+            val body = authorizedRestCall(
+                "GET",
+                "authors?username=eq.${enc(username)}&select=id,username,display_name,password_hash,salt",
+                null
             )
-            if (!session.isPresent) throw SupabaseException("Invalid auth response from Supabase.")
+            val arr = JSONArray(body)
+            if (arr.length() == 0) throw SupabaseException("Akun tidak ditemukan.")
+            val row = arr.getJSONObject(0)
+            val hash = sha256Hex(row.optString("salt") + password)
+            if (hash != row.optString("password_hash")) {
+                throw SupabaseException("Kata sandi salah.")
+            }
+            if (username != ADMIN_USERNAME) {
+                throw SupabaseException("Akun ini bukan admin CMS.")
+            }
+            val session = StoredAuthSession(
+                authorId = row.optString("id"),
+                username = row.optString("username"),
+                displayName = row.optString("display_name")
+            )
             sessionManager.saveSession(session)
             session
         }
 
-    suspend fun refreshSessionIfNeeded(force: Boolean = false): StoredAuthSession =
-        withContext(Dispatchers.IO) {
-            requireConfigured()
-            val current = sessionManager.getSession()
-            if (!current.isPresent) throw SupabaseException("Not authenticated.", 401)
-            val nowSec = System.currentTimeMillis() / 1000
-            if (!force && current.expiresAtSec > nowSec + 60) {
-                return@withContext current
-            }
-            if (current.refreshToken.isBlank()) {
-                sessionManager.clearSession()
-                throw SupabaseException("Session expired. Please sign in again.", 401)
-            }
-            val payload = JSONObject().put("refresh_token", current.refreshToken)
-            val req = Request.Builder()
-                .url(SupabaseConfig.authUrl("token?grant_type=refresh_token"))
-                .addHeader("apikey", SupabaseConfig.anonKey)
-                .addHeader("Content-Type", "application/json")
-                .post(payload.toString().toRequestBody(jsonMediaType))
-                .build()
-            val bodyStr = executeOrThrow(req)
-            val json = JSONObject(bodyStr)
-            val user = json.optJSONObject("user")
-            val updated = StoredAuthSession(
-                accessToken = json.optString("access_token"),
-                refreshToken = json.optString("refresh_token", current.refreshToken),
-                expiresAtSec = json.optLong("expires_at", nowSec + 3600),
-                userId = user?.optString("id")?.ifBlank { current.userId } ?: current.userId,
-                email = user?.optString("email")?.ifBlank { current.email } ?: current.email
-            )
-            sessionManager.saveSession(updated)
-            updated
-        }
-
     suspend fun signOut() = withContext(Dispatchers.IO) {
-        val current = sessionManager.getSession()
-        if (SupabaseConfig.isConfigured && current.accessToken.isNotBlank()) {
-            runCatching {
-                val req = Request.Builder()
-                    .url(SupabaseConfig.authUrl("logout"))
-                    .addHeader("apikey", SupabaseConfig.anonKey)
-                    .addHeader("Authorization", "Bearer ${current.accessToken}")
-                    .post("{}".toRequestBody(jsonMediaType))
-                    .build()
-                httpClient.newCall(req).execute().close()
-            }
-        }
         disconnectRealtime()
         sessionManager.clearSession()
     }
 
-    suspend fun sendPasswordRecovery(email: String) = withContext(Dispatchers.IO) {
+    // -------------------------------------------------------------------------
+    // API admin Edge Function (hanya untuk ubah/hapus penulis, karena tabel
+    // authors tidak punya policy tulis langsung)
+    // -------------------------------------------------------------------------
+    suspend fun adminAuthorUpdate(
+        adminAuthorId: String,
+        authorId: String,
+        displayName: String,
+        bio: String
+    ) = withContext(Dispatchers.IO) {
         requireConfigured()
-        val payload = JSONObject().put("email", email.trim())
+        val payload = JSONObject().apply {
+            put("author_id", adminAuthorId)
+            put("display_name", displayName)
+            put("bio", bio)
+        }
         val req = Request.Builder()
-            .url(SupabaseConfig.authUrl("recover"))
+            .url(SupabaseConfig.functionsUrl("admin/authors/${enc(authorId)}"))
             .addHeader("apikey", SupabaseConfig.anonKey)
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.anonKey}")
             .addHeader("Content-Type", "application/json")
-            .post(payload.toString().toRequestBody(jsonMediaType))
+            .patch(payload.toString().toRequestBody(jsonMediaType))
             .build()
         executeOrThrow(req)
         Unit
     }
 
-    suspend fun updatePassword(newPassword: String) = withContext(Dispatchers.IO) {
-        val session = refreshSessionIfNeeded()
-        val payload = JSONObject().put("password", newPassword)
-        val req = Request.Builder()
-            .url(SupabaseConfig.authUrl("user"))
-            .addHeader("apikey", SupabaseConfig.anonKey)
-            .addHeader("Authorization", "Bearer ${session.accessToken}")
-            .addHeader("Content-Type", "application/json")
-            .put(payload.toString().toRequestBody(jsonMediaType))
-            .build()
-        executeOrThrow(req)
-        Unit
-    }
+    suspend fun adminAuthorDelete(adminAuthorId: String, authorId: String) =
+        withContext(Dispatchers.IO) {
+            requireConfigured()
+            val req = Request.Builder()
+                .url(SupabaseConfig.functionsUrl("admin/authors/${enc(authorId)}?author_id=${enc(adminAuthorId)}"))
+                .addHeader("apikey", SupabaseConfig.anonKey)
+                .addHeader("Authorization", "Bearer ${SupabaseConfig.anonKey}")
+                .delete()
+                .build()
+            executeOrThrow(req)
+            Unit
+        }
 
     // -------------------------------------------------------------------------
-    // PostgREST CRUD (/rest/v1/*)
+    // PostgREST CRUD (/rest/v1/*) — selalu memakai anon key sebagai Bearer.
     // -------------------------------------------------------------------------
     suspend fun getArray(tableAndQuery: String): JSONArray = withContext(Dispatchers.IO) {
         val body = authorizedRestCall("GET", tableAndQuery, null)
@@ -182,12 +177,11 @@ class SupabaseClient(private val sessionManager: SessionManager) {
 
     suspend fun getCount(table: String, filterQuery: String = ""): Int = withContext(Dispatchers.IO) {
         requireConfigured()
-        val session = refreshSessionIfNeeded()
         val query = if (filterQuery.isBlank()) "$table?select=id" else "$table?select=id&$filterQuery"
         val req = Request.Builder()
             .url(SupabaseConfig.restUrl(query))
             .addHeader("apikey", SupabaseConfig.anonKey)
-            .addHeader("Authorization", "Bearer ${session.accessToken}")
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.anonKey}")
             .addHeader("Prefer", "count=exact")
             .addHeader("Range", "0-0")
             .head()
@@ -242,12 +236,11 @@ class SupabaseClient(private val sessionManager: SessionManager) {
         upsert: Boolean = true
     ): String = withContext(Dispatchers.IO) {
         requireConfigured()
-        val session = refreshSessionIfNeeded()
         val cleanPath = objectPath.trimStart('/')
         val req = Request.Builder()
             .url(SupabaseConfig.storageUrl("object/$bucket/$cleanPath"))
             .addHeader("apikey", SupabaseConfig.anonKey)
-            .addHeader("Authorization", "Bearer ${session.accessToken}")
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.anonKey}")
             .addHeader("x-upsert", upsert.toString())
             .addHeader("Content-Type", mimeType)
             .post(bytes.toRequestBody(mimeType.toMediaType()))
@@ -258,12 +251,11 @@ class SupabaseClient(private val sessionManager: SessionManager) {
 
     suspend fun deleteStorageObject(bucket: String, objectPath: String) = withContext(Dispatchers.IO) {
         requireConfigured()
-        val session = refreshSessionIfNeeded()
         val cleanPath = objectPath.trimStart('/')
         val req = Request.Builder()
             .url(SupabaseConfig.storageUrl("object/$bucket/$cleanPath"))
             .addHeader("apikey", SupabaseConfig.anonKey)
-            .addHeader("Authorization", "Bearer ${session.accessToken}")
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.anonKey}")
             .delete()
             .build()
         executeOrThrow(req)
@@ -271,15 +263,19 @@ class SupabaseClient(private val sessionManager: SessionManager) {
     }
 
     // -------------------------------------------------------------------------
-    // Realtime (Phoenix WebSocket)
+    // Realtime (Phoenix WebSocket) — tabel asli Nara Novel
     // -------------------------------------------------------------------------
-    fun connectRealtime(accessToken: String) {
-        if (!SupabaseConfig.isConfigured || accessToken.isBlank()) return
+    fun connectRealtime() {
+        if (!SupabaseConfig.isConfigured) return
         disconnectRealtime()
         val req = Request.Builder().url(SupabaseConfig.realtimeWebSocketUrl()).build()
         webSocket = httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 _realtimeConnected.value = true
+                val tables = JSONArray()
+                listOf("novels", "chapters", "site_banners", "site_events").forEach { table ->
+                    tables.put(JSONObject().put("event", "*").put("schema", "public").put("table", table))
+                }
                 val joinMsg = JSONObject()
                     .put("topic", "realtime:public")
                     .put("event", "phx_join")
@@ -287,17 +283,8 @@ class SupabaseClient(private val sessionManager: SessionManager) {
                         "payload",
                         JSONObject().put(
                             "config",
-                            JSONObject().put(
-                                "postgres_changes",
-                                JSONArray()
-                                    .put(JSONObject().put("event", "*").put("schema", "public").put("table", "banners"))
-                                    .put(JSONObject().put("event", "*").put("schema", "public").put("table", "site_settings"))
-                                    .put(JSONObject().put("event", "*").put("schema", "public").put("table", "announcements"))
-                                    .put(JSONObject().put("event", "*").put("schema", "public").put("table", "homepage_sections"))
-                                    .put(JSONObject().put("event", "*").put("schema", "public").put("table", "novels"))
-                                    .put(JSONObject().put("event", "*").put("schema", "public").put("table", "chapters"))
-                            )
-                        ).put("access_token", accessToken)
+                            JSONObject().put("postgres_changes", tables)
+                        ).put("access_token", SupabaseConfig.anonKey)
                     )
                     .put("ref", "1")
                 webSocket.send(joinMsg.toString())
@@ -355,15 +342,13 @@ class SupabaseClient(private val sessionManager: SessionManager) {
         method: String,
         path: String,
         jsonBody: String?,
-        prefer: String? = null,
-        retryOn401: Boolean = true
+        prefer: String? = null
     ): String {
         requireConfigured()
-        val session = refreshSessionIfNeeded()
         val builder = Request.Builder()
             .url(SupabaseConfig.restUrl(path))
             .addHeader("apikey", SupabaseConfig.anonKey)
-            .addHeader("Authorization", "Bearer ${session.accessToken}")
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.anonKey}")
             .addHeader("Content-Type", "application/json")
         if (!prefer.isNullOrBlank()) {
             builder.addHeader("Prefer", prefer)
@@ -377,10 +362,6 @@ class SupabaseClient(private val sessionManager: SessionManager) {
         }
 
         httpClient.newCall(builder.build()).execute().use { resp ->
-            if (resp.code == 401 && retryOn401) {
-                refreshSessionIfNeeded(force = true)
-                return authorizedRestCall(method, path, jsonBody, prefer, retryOn401 = false)
-            }
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 throw SupabaseException(parseErrorText(text, resp.code), resp.code)
