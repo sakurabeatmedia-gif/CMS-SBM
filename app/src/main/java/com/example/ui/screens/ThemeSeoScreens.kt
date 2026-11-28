@@ -311,7 +311,7 @@ fun SeoSettingsScreen(dataVm: CmsDataViewModel) {
     }
 
     val filteredNovels = remember(novels, auditQuery) {
-        novels.filter { auditQuery.isBlank() || it.title.contains(auditQuery, true) || it.slug.contains(auditQuery, true) }
+        novels.filter { auditQuery.isBlank() || it.title.contains(auditQuery, true) }
     }
     val filteredPages = remember(pages, auditQuery) {
         pages.filter { auditQuery.isBlank() || it.title.contains(auditQuery, true) || it.slug.contains(auditQuery, true) }
