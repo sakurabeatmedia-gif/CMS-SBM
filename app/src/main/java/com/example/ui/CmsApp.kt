@@ -84,8 +84,7 @@ fun CmsApp(sessionVm: CmsSessionViewModel = viewModel()) {
                         AuthLoginScreen(
                             busy = authBusy,
                             errorMessage = state.message,
-                            onSignIn = sessionVm::signIn,
-                            onSendRecovery = sessionVm::sendRecovery
+                            onSignIn = sessionVm::signIn
                         )
                     }
                 }
@@ -191,22 +190,22 @@ private fun AuthenticatedCmsShell(
                         title = {
                             Column {
                                 Text(
-                                    text = CmsDestination.all.firstOrNull { it.route == currentRoute }?.title ?: "NovelCMS",
+                                    text = when {
+                                        currentRoute.startsWith("chapters") -> CmsDestination.Chapters.title
+                                        else -> CmsDestination.all.firstOrNull { it.route == currentRoute }?.title ?: "NovelCMS"
+                                    },
                                     style = MaterialTheme.typography.titleLarge,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${siteSettings.siteName} • v${siteSettings.configVersion}",
+                                    text = siteSettings.siteName,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         },
                         actions = {
-                            if (siteSettings.maintenanceMode) {
-                                StatusPill("MAINT", false, modifier = Modifier.padding(end = 6.dp))
-                            }
                             StatusPill(
                                 text = if (realtimeConnected) "LIVE" else "SYNC",
                                 active = realtimeConnected,
@@ -244,32 +243,20 @@ private fun AuthenticatedCmsShell(
                         composable(CmsDestination.Dashboard.route) {
                             DashboardScreen(dataVm, siteSettings, realtimeConnected, navigateTo)
                         }
-                        composable(CmsDestination.WebsiteControl.route) {
-                            WebsiteControlScreen(dataVm, navigateTo)
-                        }
                         composable(CmsDestination.Novels.route) {
-                            NovelsScreen(dataVm, onOpenChapters = { navigateTo(CmsDestination.Chapters.route) })
+                            NovelsScreen(dataVm, onOpenChapters = { novelId ->
+                                navigateTo("chapters/$novelId")
+                            })
                         }
-                        composable(CmsDestination.Chapters.route) { ChaptersScreen(dataVm) }
-                        composable(CmsDestination.AuthorsGenres.route) { AuthorsGenresScreen(dataVm) }
-                        composable(CmsDestination.PagesComments.route) { PagesCommentsScreen(dataVm) }
-                        composable(CmsDestination.MediaLibrary.route) {
-                            MediaLibraryScreen(dataVm, sessionVm::notify)
+                        composable("chapters/{novelId}") { backStackEntry ->
+                            val novelId = backStackEntry.arguments?.getString("novelId").orEmpty()
+                            ChaptersScreen(dataVm, novelId)
+                        }
+                        composable(CmsDestination.AuthorsGenres.route) {
+                            AuthorsGenresScreen(dataVm, currentAuthorId = auth.profile.id)
                         }
                         composable(CmsDestination.Banners.route) { BannersScreen(dataVm) }
-                        composable(CmsDestination.AdsAnnouncements.route) { AdsAnnouncementsScreen(dataVm) }
-                        composable(CmsDestination.Homepage.route) { HomepageManagerScreen(dataVm) }
-                        composable(CmsDestination.MenusHeaderFooter.route) { MenusHeaderFooterScreen(dataVm) }
-                        composable(CmsDestination.SiteContent.route) { SiteContentScreen(dataVm) }
-                        composable(CmsDestination.ThemeSettings.route) { ThemeSettingsScreen(dataVm) }
-                        composable(CmsDestination.UsersRoles.route) { UsersRolesScreen(dataVm) }
-                        composable(CmsDestination.SeoSettings.route) { SeoSettingsScreen(dataVm) }
-                        composable(CmsDestination.SystemLogsBackup.route) {
-                            SystemLogsBackupScreen(dataVm, sessionVm::notify)
-                        }
-                        composable(CmsDestination.AdvancedCodeApi.route) {
-                            AdvancedCodeApiScreen(dataVm, sessionVm::updatePassword, sessionVm::notify)
-                        }
+                        composable(CmsDestination.Events.route) { EventsScreen(dataVm) }
                     }
                 }
             }
@@ -366,7 +353,8 @@ private fun CmsSidebarContent(
                     NavigationDrawerItem(
                         icon = { Icon(dest.icon, contentDescription = dest.title) },
                         label = { Text(dest.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        selected = currentRoute == dest.route,
+                        selected = currentRoute == dest.route ||
+                            (dest == CmsDestination.Chapters && currentRoute.startsWith("chapters")),
                         onClick = { onSelectRoute(dest.route) },
                         modifier = Modifier
                             .padding(vertical = 2.dp)
@@ -391,13 +379,13 @@ private fun CmsSidebarContent(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        auth.profile.displayName.ifBlank { auth.profile.email },
+                        auth.profile.displayName.ifBlank { auth.profile.username },
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        auth.profile.email,
+                        "@${auth.profile.username}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
