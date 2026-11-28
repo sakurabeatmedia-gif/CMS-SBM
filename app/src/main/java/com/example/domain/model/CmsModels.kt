@@ -22,6 +22,7 @@ enum class CmsPermission(val slug: String, val label: String) {
 data class UserProfile(
     val id: String,
     val email: String,
+    val username: String = "",
     val displayName: String,
     val avatarUrl: String,
     val roleSlug: String,
@@ -47,16 +48,17 @@ data class PermissionDefinition(
     val description: String
 )
 
+/**
+ * Penulis di tabel authors proyek Nara Novel.
+ * novelCount/chapterCount dihitung dari tabel novels (bukan kolom).
+ */
 data class Author(
     val id: String = "",
-    val name: String = "",
-    val slug: String = "",
-    val avatarUrl: String = "",
+    val username: String = "",
+    val displayName: String = "",
     val bio: String = "",
-    val website: String = "",
-    val socialLinksJson: String = "{}",
-    val isActive: Boolean = true,
-    val createdAt: String = ""
+    val novelCount: Int = 0,
+    val chapterCount: Int = 0
 )
 
 data class Genre(
@@ -77,28 +79,27 @@ data class Category(
     val isActive: Boolean = true
 )
 
+/**
+ * Novel di tabel novels proyek Nara Novel.
+ * Field seo* hanya penanda kompatibilitas untuk layar SEO yang diparkir
+ * (tidak ada kolomnya di skema asli).
+ */
 data class Novel(
     val id: String = "",
     val title: String = "",
-    val slug: String = "",
-    val coverUrl: String = "",
-    val synopsis: String = "",
+    val authorName: String = "",
     val authorId: String? = null,
-    val genreId: String? = null,
-    val categoryId: String? = null,
-    val status: String = "ongoing",
-    val publicationState: String = "draft",
-    val rating: Double = 0.0,
-    val views: Long = 0L,
-    val isFeatured: Boolean = false,
-    val isPopular: Boolean = false,
-    val isTrending: Boolean = false,
+    val genres: List<String> = emptyList(),
+    val novelStatus: String = "Berlanjut",
+    val synopsis: String = "",
+    val coverUrl: String = "",
+    val readCount: Long = 0L,
+    val chapterCount: Int = 0,
+    val updatedAt: String = "",
     val seoTitle: String = "",
     val seoDescription: String = "",
     val seoImage: String = "",
-    val canonicalUrl: String = "",
-    val publishedAt: String? = null,
-    val updatedAt: String = ""
+    val canonicalUrl: String = ""
 )
 
 data class Chapter(
@@ -106,13 +107,9 @@ data class Chapter(
     val novelId: String = "",
     val chapterNumber: Int = 1,
     val title: String = "",
-    val slug: String = "",
     val content: String = "",
-    val status: String = "draft",
-    val wordCount: Int = 0,
-    val views: Long = 0L,
-    val publishedAt: String? = null,
-    val updatedAt: String = ""
+    val status: String = "approved",
+    val wordCount: Int = 0
 )
 
 data class MediaAsset(
@@ -128,18 +125,32 @@ data class MediaAsset(
     val createdAt: String = ""
 )
 
+/**
+ * Banner di tabel site_banners proyek Nara Novel.
+ * btn1Target/btn2Target salah satu dari:
+ * beranda, jelajahi, peringkat, event, tulis, perpustakaan, akun.
+ */
 data class Banner(
     val id: String = "",
+    val badge: String = "",
     val title: String = "",
+    val subtitle: String = "",
     val imageUrl: String = "",
-    val mobileImageUrl: String = "",
-    val targetUrl: String = "",
-    val position: String = "hero",
-    val deviceTarget: String = "all",
-    val displayOrder: Int = 0,
-    val isActive: Boolean = true,
-    val startDate: String? = null,
-    val endDate: String? = null
+    val btn1Text: String = "",
+    val btn1Target: String = "tulis",
+    val btn2Text: String = "",
+    val btn2Target: String = "event",
+    val sortOrder: Int = 0,
+    val isActive: Boolean = true
+)
+
+/** Event di tabel site_events proyek Nara Novel. */
+data class SiteEvent(
+    val id: String = "",
+    val title: String = "",
+    val body: String = "",
+    val sortOrder: Int = 0,
+    val isActive: Boolean = true
 )
 
 data class HomepageSection(
@@ -306,16 +317,11 @@ data class DashboardStats(
     val totalNovels: Int = 0,
     val totalChapters: Int = 0,
     val totalAuthors: Int = 0,
-    val totalGenres: Int = 0,
-    val totalUsers: Int = 0,
-    val totalComments: Int = 0,
     val totalBanners: Int = 0,
-    val totalMedia: Int = 0,
+    val totalEvents: Int = 0,
     val totalViews: Long = 0L,
     val latestNovels: List<Novel> = emptyList(),
-    val latestChapters: List<Chapter> = emptyList(),
-    val recentLogs: List<ActivityLog> = emptyList(),
-    val growthSeries: List<Pair<String, Int>> = emptyList()
+    val latestChapters: List<Chapter> = emptyList()
 )
 
 data class GlobalSearchResult(
