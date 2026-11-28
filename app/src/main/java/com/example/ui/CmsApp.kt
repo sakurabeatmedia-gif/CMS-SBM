@@ -140,11 +140,15 @@ private fun AuthenticatedCmsShell(
     }
 
     val navigateTo: (String) -> Unit = { route ->
-        navController.navigate(route) {
-            launchSingleTop = true
-            restoreState = true
+        // Jangan navigasi ke route yang tidak ada di NavHost (NavController crash).
+        val known = CmsDestination.all.any { it.route == route } || route.startsWith("chapters/")
+        if (known) {
+            navController.navigate(route) {
+                launchSingleTop = true
+                restoreState = true
+            }
+            scope.launch { drawerState.close() }
         }
-        scope.launch { drawerState.close() }
     }
 
     BoxWithConstraints(
