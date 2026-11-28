@@ -32,6 +32,7 @@ class CmsDataViewModel(
     val categories = MutableStateFlow<List<Category>>(emptyList())
     val mediaAssets = MutableStateFlow<List<MediaAsset>>(emptyList())
     val banners = MutableStateFlow<List<Banner>>(emptyList())
+    val events = MutableStateFlow<List<SiteEvent>>(emptyList())
     val homepageSections = MutableStateFlow<List<HomepageSection>>(emptyList())
     val siteSettings = MutableStateFlow(SiteSettings())
     val siteContent = MutableStateFlow<List<SiteContentItem>>(emptyList())
@@ -75,8 +76,6 @@ class CmsDataViewModel(
     fun loadNovelsAndTaxonomies() = runTask {
         novels.value = contentRepo.getNovels()
         authors.value = contentRepo.getAuthors()
-        genres.value = contentRepo.getGenres()
-        categories.value = contentRepo.getCategories()
     }
 
     fun saveNovel(novel: Novel) = runTask("Novel saved to Supabase") {
@@ -104,11 +103,11 @@ class CmsDataViewModel(
         chapters.value = contentRepo.getChapters(filterNovelId)
     }
 
-    fun loadAuthorsAndGenres() = runTask {
+    fun loadAuthors() = runTask {
         authors.value = contentRepo.getAuthors()
-        genres.value = contentRepo.getGenres()
-        categories.value = contentRepo.getCategories()
     }
+
+    fun loadAuthorsAndGenres() = loadAuthors()
 
     fun saveAuthor(author: Author) = runTask("Author saved") {
         contentRepo.saveAuthor(author)
@@ -186,21 +185,44 @@ class CmsDataViewModel(
         mediaAssets.value = contentRepo.getMedia()
     }
 
-    fun loadBanners() = runTask { banners.value = controlRepo.getBanners() }
+    /** Unggah gambar langsung ke bucket Storage "covers" (Nara Novel). */
+    fun uploadCover(
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+        onUploaded: ((String) -> Unit)? = null
+    ) = runTask("Cover uploaded to Supabase Storage") {
+        val url = contentRepo.uploadCoverImage(fileName, mimeType, bytes)
+        onUploaded?.invoke(url)
+    }
+
+    fun loadBanners() = runTask { banners.value = contentRepo.getBanners() }
 
     fun saveBanner(banner: Banner) = runTask("Banner saved") {
-        controlRepo.saveBanner(banner)
-        banners.value = controlRepo.getBanners()
+        contentRepo.saveBanner(banner)
+        banners.value = contentRepo.getBanners()
     }
 
     fun reorderBanners(reordered: List<Banner>) = runTask("Banner order updated") {
         banners.value = reordered
-        controlRepo.reorderBanners(reordered)
+        contentRepo.reorderBanners(reordered)
     }
 
     fun deleteBanner(id: String) = runTask("Banner deleted") {
-        controlRepo.deleteBanner(id)
-        banners.value = controlRepo.getBanners()
+        contentRepo.deleteBanner(id)
+        banners.value = contentRepo.getBanners()
+    }
+
+    fun loadEvents() = runTask { events.value = contentRepo.getEvents() }
+
+    fun saveEvent(event: SiteEvent) = runTask("Event saved") {
+        contentRepo.saveEvent(event)
+        events.value = contentRepo.getEvents()
+    }
+
+    fun deleteEvent(id: String) = runTask("Event deleted") {
+        contentRepo.deleteEvent(id)
+        events.value = contentRepo.getEvents()
     }
 
     fun loadHomepageSections() = runTask {
