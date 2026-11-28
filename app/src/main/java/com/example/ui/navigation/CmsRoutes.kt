@@ -49,11 +49,13 @@ sealed class CmsDestination(
     data object AdvancedCodeApi : CmsDestination("advanced", "Custom Code & API", SidebarGroup.ADVANCED, Icons.Outlined.Code, CmsPermission.MANAGE_THEME.slug)
 
     companion object {
-        /** Hanya 6 menu aktif untuk Nara Novel. Destination lain tetap ada tapi diparkir. */
+        /** Hanya 5 menu aktif untuk Nara Novel. Destination lain tetap ada tapi diparkir.
+         *  Chapters TIDAK ada di sini: layar bab butuh novelId (chapters/{novelId}),
+         *  jadi bab dibuka lewat menu Novel, bukan dari sidebar (route "chapters"
+         *  tanpa novelId membuat NavController crash). */
         val all: List<CmsDestination> = listOf(
             Dashboard,
             Novels,
-            Chapters,
             AuthorsGenres,
             Banners,
             Events
