@@ -2,7 +2,6 @@ package com.example.data.repository
 
 import com.example.core.auth.SessionManager
 import com.example.core.network.SupabaseClient
-import com.example.core.network.SupabaseException
 import com.example.data.repository.SupabaseJsonMappers.slugify
 import com.example.data.repository.SupabaseJsonMappers.toActivityLog
 import com.example.data.repository.SupabaseJsonMappers.toAd
@@ -27,57 +26,49 @@ class CmsControlRepository(
     private fun enc(v: String): String = URLEncoder.encode(v, "UTF-8")
 
     // -------------------------------------------------------------------------
-    // Auth & RBAC
+    // Auth pemilik (tanpa Supabase Auth / RBAC tabel)
     // -------------------------------------------------------------------------
-    suspend fun signInAndVerifyStaff(email: String, password: String): Pair<UserProfile, Set<String>> {
-        val session = client.signInWithPassword(email, password)
-        return loadCurrentStaffAccess(session.userId, connectRealtime = true, accessToken = session.accessToken)
+    suspend fun signInAsOwner(name: String, password: String): Pair<UserProfile, Set<String>> {
+        val session = client.signInAsOwner(name, password)
+        val profile = UserProfile(
+            id = session.authorId,
+            email = "",
+            username = session.username,
+            displayName = session.displayName,
+            avatarUrl = "",
+            roleSlug = "super_admin",
+            isActive = true
+        )
+        val perms = fetchRolePermissions("super_admin")
+        client.connectRealtime()
+        return profile to perms
     }
 
     suspend fun restoreSession(): Pair<UserProfile, Set<String>>? {
         val stored = sessionManager.getSession()
         if (!stored.isPresent) return null
-        val refreshed = client.refreshSessionIfNeeded()
-        return loadCurrentStaffAccess(refreshed.userId, connectRealtime = true, accessToken = refreshed.accessToken)
+        val profile = UserProfile(
+            id = stored.authorId,
+            email = "",
+            username = stored.username,
+            displayName = stored.displayName,
+            avatarUrl = "",
+            roleSlug = "super_admin",
+            isActive = true
+        )
+        client.connectRealtime()
+        return profile to fetchRolePermissions("super_admin")
     }
 
-    private suspend fun loadCurrentStaffAccess(
-        userId: String,
-        connectRealtime: Boolean,
-        accessToken: String
-    ): Pair<UserProfile, Set<String>> {
-        val profileArr = client.getArray("profiles?id=eq.${enc(userId)}&limit=1")
-        if (profileArr.length() == 0) {
-            client.signOut()
-            throw SupabaseException("No profile found for this user. Run 004_seed_rbac.sql and assign a CMS role.")
-        }
-        val profile = toUserProfile(profileArr.getJSONObject(0))
-        if (!profile.isCmsStaff) {
-            client.signOut()
-            throw SupabaseException("Access denied. Role '${profile.roleSlug}' is not authorized for CMS access.")
-        }
-        val perms = fetchRolePermissions(profile.roleSlug)
-        if (connectRealtime) {
-            client.connectRealtime(accessToken)
-        }
-        return profile to perms
-    }
+    /** Id penulis admin yang sedang login (untuk API admin Edge Function). */
+    suspend fun currentAdminAuthorId(): String = sessionManager.getSession().authorId
 
     suspend fun fetchRolePermissions(roleSlug: String): Set<String> {
-        if (roleSlug == "super_admin") {
-            return CmsPermission.entries.map { it.slug }.toSet()
-        }
-        val arr = client.getArray("role_permissions?role_slug=eq.${enc(roleSlug)}&select=permission_slug")
-        return buildSet {
-            for (i in 0 until arr.length()) {
-                add(arr.getJSONObject(i).optString("permission_slug"))
-            }
-        }
+        // CMS ini hanya dipakai pemilik: semua permission selalu aktif.
+        return CmsPermission.entries.map { it.slug }.toSet()
     }
 
     suspend fun signOut() = client.signOut()
-    suspend fun sendPasswordRecovery(email: String) = client.sendPasswordRecovery(email)
-    suspend fun updatePassword(newPassword: String) = client.updatePassword(newPassword)
 
     // -------------------------------------------------------------------------
     // Audit Trail & Revisions Helpers
@@ -91,8 +82,8 @@ class CmsControlRepository(
     ) {
         val session = sessionManager.getSession()
         val payload = JSONObject().apply {
-            put("user_id", session.userId.ifBlank { JSONObject.NULL })
-            put("actor_email", session.email)
+            put("user_id", session.authorId.ifBlank { JSONObject.NULL })
+            put("actor_email", session.username)
             put("action", action)
             put("entity_type", entityType)
             put("entity_id", entityId)
@@ -102,26 +93,29 @@ class CmsControlRepository(
         runCatching { client.insertObject("activity_logs", payload) }
     }
 
+    /** Tabel revisions tidak ada di skema Nara Novel — seluruh isi dibungkus agar aman. */
     suspend fun saveRevision(
         entityType: String,
         entityId: String,
         snapshot: JSONObject,
         summary: String
     ) {
-        val session = sessionManager.getSession()
-        val existing = client.getArray(
-            "revisions?entity_type=eq.${enc(entityType)}&entity_id=eq.${enc(entityId)}&order=version_number.desc&limit=1"
-        )
-        val nextVersion = if (existing.length() > 0) existing.getJSONObject(0).optInt("version_number", 0) + 1 else 1
-        val payload = JSONObject().apply {
-            put("entity_type", entityType)
-            put("entity_id", entityId)
-            put("version_number", nextVersion)
-            put("snapshot", snapshot)
-            put("change_summary", summary)
-            put("created_by", session.userId.ifBlank { JSONObject.NULL })
+        runCatching {
+            val session = sessionManager.getSession()
+            val existing = client.getArray(
+                "revisions?entity_type=eq.${enc(entityType)}&entity_id=eq.${enc(entityId)}&order=version_number.desc&limit=1"
+            )
+            val nextVersion = if (existing.length() > 0) existing.getJSONObject(0).optInt("version_number", 0) + 1 else 1
+            val payload = JSONObject().apply {
+                put("entity_type", entityType)
+                put("entity_id", entityId)
+                put("version_number", nextVersion)
+                put("snapshot", snapshot)
+                put("change_summary", summary)
+                put("created_by", session.authorId.ifBlank { JSONObject.NULL })
+            }
+            client.insertObject("revisions", payload)
         }
-        runCatching { client.insertObject("revisions", payload) }
     }
 
     suspend fun bumpCacheVersion(): Long {
@@ -130,60 +124,40 @@ class CmsControlRepository(
     }
 
     // -------------------------------------------------------------------------
-    // Dashboard Stats (Real Supabase Queries)
+    // Dashboard Stats (skema asli Nara Novel)
     // -------------------------------------------------------------------------
     suspend fun loadDashboardStats(): DashboardStats {
-        val novelsCount = client.getCount("novels")
-        val chaptersCount = client.getCount("chapters")
+        val novelsCount = client.getCount("novels", "status=eq.approved")
+        val chaptersCount = client.getCount("chapters", "status=eq.approved")
         val authorsCount = client.getCount("authors")
-        val genresCount = client.getCount("genres")
-        val usersCount = client.getCount("profiles")
-        val commentsCount = client.getCount("comments")
-        val bannersCount = client.getCount("banners")
-        val mediaCount = client.getCount("media")
+        val bannersCount = client.getCount("site_banners")
+        val eventsCount = client.getCount("site_events")
 
-        val viewsArr = client.getArray("novels?select=views")
+        val viewsArr = client.getArray("novels?select=read_count&status=eq.approved")
         var totalViews = 0L
         for (i in 0 until viewsArr.length()) {
-            totalViews += viewsArr.getJSONObject(i).optLong("views", 0L)
+            totalViews += viewsArr.getJSONObject(i).optLong("read_count", 0L)
         }
 
-        val latestNovelsArr = client.getArray("novels?order=updated_at.desc&limit=5")
+        val latestNovelsArr = client.getArray("novels?select=*,chapters(id)&status=eq.approved&order=created_at.desc&limit=5")
         val latestNovels = (0 until latestNovelsArr.length()).map {
             SupabaseJsonMappers.toNovel(latestNovelsArr.getJSONObject(it))
         }
 
-        val latestChapArr = client.getArray("chapters?order=updated_at.desc&limit=5")
+        val latestChapArr = client.getArray("chapters?order=created_at.desc&limit=5")
         val latestChapters = (0 until latestChapArr.length()).map {
             SupabaseJsonMappers.toChapter(latestChapArr.getJSONObject(it))
         }
-
-        val logsArr = client.getArray("activity_logs?order=created_at.desc&limit=8")
-        val logs = (0 until logsArr.length()).map { toActivityLog(logsArr.getJSONObject(it)) }
-
-        val growth = listOf(
-            "Novels" to novelsCount,
-            "Chapters" to chaptersCount,
-            "Authors" to authorsCount,
-            "Banners" to bannersCount,
-            "Media" to mediaCount,
-            "Comments" to commentsCount
-        )
 
         return DashboardStats(
             totalNovels = novelsCount,
             totalChapters = chaptersCount,
             totalAuthors = authorsCount,
-            totalGenres = genresCount,
-            totalUsers = usersCount,
-            totalComments = commentsCount,
             totalBanners = bannersCount,
-            totalMedia = mediaCount,
+            totalEvents = eventsCount,
             totalViews = totalViews,
             latestNovels = latestNovels,
-            latestChapters = latestChapters,
-            recentLogs = logs,
-            growthSeries = growth
+            latestChapters = latestChapters
         )
     }
 
@@ -319,30 +293,19 @@ class CmsControlRepository(
     }
 
     // -------------------------------------------------------------------------
-    // Banners
+    // Banners (tabel site_banners proyek Nara Novel)
     // -------------------------------------------------------------------------
     suspend fun getBanners(): List<Banner> {
-        val arr = client.getArray("banners?order=display_order.asc,created_at.desc")
+        val arr = client.getArray("site_banners?order=sort_order.asc")
         return (0 until arr.length()).map { toBanner(arr.getJSONObject(it)) }
     }
 
     suspend fun saveBanner(banner: Banner): Banner {
-        val payload = JSONObject().apply {
-            put("title", banner.title.trim())
-            put("image_url", banner.imageUrl.trim())
-            put("mobile_image_url", banner.mobileImageUrl.trim())
-            put("target_url", banner.targetUrl.trim())
-            put("position", banner.position)
-            put("device_target", banner.deviceTarget)
-            put("display_order", banner.displayOrder)
-            put("is_active", banner.isActive)
-            put("start_date", banner.startDate?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
-            put("end_date", banner.endDate?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
-        }
+        val payload = SupabaseJsonMappers.bannerToJson(banner)
         val saved = if (banner.id.isBlank()) {
-            client.insertObject("banners", payload)
+            client.insertObject("site_banners", payload)
         } else {
-            val arr = client.updateByQuery("banners?id=eq.${enc(banner.id)}", payload)
+            val arr = client.updateByQuery("site_banners?id=eq.${enc(banner.id)}", payload)
             if (arr.length() > 0) arr.getJSONObject(0) else payload
         }
         val result = toBanner(saved)
@@ -352,13 +315,13 @@ class CmsControlRepository(
 
     suspend fun reorderBanners(banners: List<Banner>) {
         banners.forEachIndexed { idx, b ->
-            client.updateByQuery("banners?id=eq.${enc(b.id)}", JSONObject().put("display_order", idx + 1))
+            client.updateByQuery("site_banners?id=eq.${enc(b.id)}", JSONObject().put("sort_order", idx + 1))
         }
         logActivity("reorder", "banner", "batch", newData = JSONObject().put("count", banners.size))
     }
 
     suspend fun deleteBanner(id: String) {
-        client.deleteByQuery("banners?id=eq.${enc(id)}")
+        client.deleteByQuery("site_banners?id=eq.${enc(id)}")
         logActivity("delete", "banner", id)
     }
 
