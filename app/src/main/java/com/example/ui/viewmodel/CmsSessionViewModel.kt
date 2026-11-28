@@ -71,9 +71,6 @@ class CmsSessionViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             supabaseClient.realtimeEvents.collect { evt ->
                 _toastMessages.tryEmit("Live sync: ${evt.table} (${evt.eventType})")
-                if (evt.table == "site_settings") {
-                    runCatching { _siteSettings.value = controlRepo.getSiteSettings() }
-                }
             }
         }
         checkExistingSession()
@@ -101,50 +98,23 @@ class CmsSessionViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun signIn(email: String, password: String) {
-        if (email.isBlank() || password.isBlank()) {
-            _toastMessages.tryEmit("Email and password are required.")
+    /** Masuk sebagai pemilik: Nama + Kata Sandi (tanpa email). */
+    fun signIn(name: String, password: String) {
+        if (name.isBlank() || password.isBlank()) {
+            _toastMessages.tryEmit("Nama dan kata sandi wajib diisi.")
             return
         }
         viewModelScope.launch {
             _authBusy.value = true
             runCatching {
-                controlRepo.signInAndVerifyStaff(email, password)
+                controlRepo.signInAsOwner(name, password)
             }.onSuccess { (profile, perms) ->
                 _authState.value = AuthUiState.Authenticated(profile, perms)
                 refreshGlobalSettings()
-                _toastMessages.tryEmit("Welcome back, ${profile.displayName.ifBlank { profile.email }}")
+                _toastMessages.tryEmit("Selamat datang, ${profile.displayName}")
             }.onFailure { err ->
                 _authState.value = AuthUiState.Unauthenticated(err.message ?: "Sign in failed.")
             }
-            _authBusy.value = false
-        }
-    }
-
-    fun sendRecovery(email: String) {
-        if (email.isBlank()) {
-            _toastMessages.tryEmit("Enter your admin email first.")
-            return
-        }
-        viewModelScope.launch {
-            _authBusy.value = true
-            runCatching { controlRepo.sendPasswordRecovery(email) }
-                .onSuccess { _toastMessages.tryEmit("Password reset email sent to $email") }
-                .onFailure { _toastMessages.tryEmit(it.message ?: "Failed to send recovery email.") }
-            _authBusy.value = false
-        }
-    }
-
-    fun updatePassword(newPassword: String) {
-        if (newPassword.length < 8) {
-            _toastMessages.tryEmit("Password must be at least 8 characters.")
-            return
-        }
-        viewModelScope.launch {
-            _authBusy.value = true
-            runCatching { controlRepo.updatePassword(newPassword) }
-                .onSuccess { _toastMessages.tryEmit("Password updated in Supabase Auth.") }
-                .onFailure { _toastMessages.tryEmit(it.message ?: "Password update failed.") }
             _authBusy.value = false
         }
     }
@@ -166,11 +136,9 @@ class CmsSessionViewModel(application: Application) : AndroidViewModel(applicati
         _toastMessages.tryEmit(msg)
     }
 
+    /** Pengaturan situs adalah konstanta (tidak ada tabel site_settings di Nara Novel). */
     fun refreshGlobalSettings() {
-        viewModelScope.launch {
-            runCatching { controlRepo.getSiteSettings() }
-                .onSuccess { _siteSettings.value = it }
-        }
+        _siteSettings.value = SiteSettings(siteName = "Nara Novel", configVersion = 1)
     }
 
     fun updateCachedSettings(settings: SiteSettings) {
