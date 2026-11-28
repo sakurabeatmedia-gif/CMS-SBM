@@ -28,11 +28,12 @@ sealed class CmsDestination(
 
     data object Novels : CmsDestination("novels", "Novels", SidebarGroup.CONTENT, Icons.Outlined.MenuBook, CmsPermission.MANAGE_NOVELS.slug)
     data object Chapters : CmsDestination("chapters", "Chapters", SidebarGroup.CONTENT, Icons.Outlined.Article, CmsPermission.MANAGE_CHAPTERS.slug)
-    data object AuthorsGenres : CmsDestination("authors_genres", "Authors & Genres", SidebarGroup.CONTENT, Icons.Outlined.AutoStories, CmsPermission.MANAGE_AUTHORS.slug)
+    data object AuthorsGenres : CmsDestination("authors_genres", "Penulis", SidebarGroup.CONTENT, Icons.Outlined.AutoStories, CmsPermission.MANAGE_AUTHORS.slug)
     data object PagesComments : CmsDestination("pages_comments", "Pages & Comments", SidebarGroup.CONTENT, Icons.Outlined.Description, CmsPermission.MANAGE_PAGES.slug)
 
     data object MediaLibrary : CmsDestination("media", "Media Library", SidebarGroup.MEDIA, Icons.Outlined.PermMedia, CmsPermission.MANAGE_MEDIA.slug)
     data object Banners : CmsDestination("banners", "Banners", SidebarGroup.MEDIA, Icons.Outlined.ViewCarousel, CmsPermission.MANAGE_BANNERS.slug)
+    data object Events : CmsDestination("events", "Event", SidebarGroup.MEDIA, Icons.Outlined.Event, CmsPermission.MANAGE_BANNERS.slug)
     data object AdsAnnouncements : CmsDestination("ads_announcements", "Ads & Announcements", SidebarGroup.MEDIA, Icons.Outlined.Campaign, CmsPermission.MANAGE_ADS.slug)
 
     data object Homepage : CmsDestination("homepage", "Homepage Builder", SidebarGroup.WEBSITE, Icons.Outlined.ViewQuilt, CmsPermission.MANAGE_HOMEPAGE.slug)
@@ -48,35 +49,22 @@ sealed class CmsDestination(
     data object AdvancedCodeApi : CmsDestination("advanced", "Custom Code & API", SidebarGroup.ADVANCED, Icons.Outlined.Code, CmsPermission.MANAGE_THEME.slug)
 
     companion object {
+        /** Hanya 6 menu aktif untuk Nara Novel. Destination lain tetap ada tapi diparkir. */
         val all: List<CmsDestination> = listOf(
             Dashboard,
             Novels,
             Chapters,
             AuthorsGenres,
-            PagesComments,
-            MediaLibrary,
             Banners,
-            AdsAnnouncements,
-            WebsiteControl,
-            Homepage,
-            MenusHeaderFooter,
-            SiteContent,
-            ThemeSettings,
-            UsersRoles,
-            SeoSettings,
-            SystemLogsBackup,
-            AdvancedCodeApi
+            Events
         )
 
         val searchRouteMap: Map<String, String> = mapOf(
             "novels" to Novels.route,
             "chapters" to Chapters.route,
             "authors" to AuthorsGenres.route,
-            "genres" to AuthorsGenres.route,
-            "pages" to PagesComments.route,
             "banners" to Banners.route,
-            "media" to MediaLibrary.route,
-            "site_content" to SiteContent.route
+            "events" to Events.route
         )
     }
 }
