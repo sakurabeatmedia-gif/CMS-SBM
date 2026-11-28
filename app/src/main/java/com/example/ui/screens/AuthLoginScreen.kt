@@ -24,17 +24,20 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.config.SupabaseConfig
 
+/**
+ * Login pemilik CMS Nara Novel: Nama + Kata Sandi.
+ * Tanpa email, tanpa pemulihan kata sandi (tidak ada Supabase Auth).
+ * Yang boleh masuk hanya akun pemilik (username "fikri").
+ */
 @Composable
 fun AuthLoginScreen(
     busy: Boolean,
     errorMessage: String?,
-    onSignIn: (email: String, password: String) -> Unit,
-    onSendRecovery: (email: String) -> Unit
+    onSignIn: (name: String, password: String) -> Unit
 ) {
-    var email by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
-    var showForgotDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -65,15 +68,15 @@ fun AuthLoginScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.cms_launcher_icon),
-                    contentDescription = "NovelCMS Logo",
+                    contentDescription = "CMS Nara Novel Logo",
                     modifier = Modifier
                         .size(56.dp)
                         .clip(RoundedCornerShape(14.dp))
                 )
                 Column {
-                    Text("NovelCMS", style = MaterialTheme.typography.headlineMedium)
+                    Text("CMS Nara Novel", style = MaterialTheme.typography.headlineMedium)
                     Text(
-                        "Existing Website Control Plane • Supabase",
+                        "Khusus pemilik • Supabase",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -102,7 +105,7 @@ fun AuthLoginScreen(
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                             Text(
-                                "Set SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets, then run supabase/migrations/001..004 in your Supabase SQL Editor.",
+                                "Set SUPABASE_URL and SUPABASE_ANON_KEY in the .env file.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
@@ -139,29 +142,30 @@ fun AuthLoginScreen(
                     modifier = Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text("Staff & Admin Sign In", style = MaterialTheme.typography.titleLarge)
+                    Text("Masuk sebagai Pemilik", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "Access is gated by Supabase Auth + PostgreSQL RLS role verification (super_admin, admin, editor, author).",
+                        "Masuk dengan Nama + Kata Sandi akun pemilik Nara Novel. " +
+                            "Akun penulis tidak bisa masuk CMS ini.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     OutlinedTextField(
-                        value = email,
-                        onValueChange = { email = it },
-                        label = { Text("Admin Email") },
-                        leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Nama") },
+                        leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("login_email_input")
+                            .testTag("login_name_input")
                     )
 
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text("Password") },
+                        label = { Text("Kata Sandi") },
                         leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
                         trailingIcon = {
                             IconButton(onClick = { showPassword = !showPassword }) {
@@ -178,17 +182,8 @@ fun AuthLoginScreen(
                             .testTag("login_password_input")
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(onClick = { showForgotDialog = true }) {
-                            Text("Forgot password?")
-                        }
-                    }
-
                     Button(
-                        onClick = { onSignIn(email, password) },
+                        onClick = { onSignIn(name, password) },
                         enabled = !busy && SupabaseConfig.isConfigured,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -203,39 +198,10 @@ fun AuthLoginScreen(
                             )
                             Spacer(Modifier.width(10.dp))
                         }
-                        Text("Sign In to CMS")
+                        Text("Masuk ke CMS")
                     }
                 }
             }
         }
-    }
-
-    if (showForgotDialog) {
-        var resetEmail by remember { mutableStateOf(email) }
-        AlertDialog(
-            onDismissRequest = { showForgotDialog = false },
-            title = { Text("Recover Admin Password") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Supabase Auth will email a password recovery link to your verified staff address.")
-                    OutlinedTextField(
-                        value = resetEmail,
-                        onValueChange = { resetEmail = it },
-                        label = { Text("Email Address") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onSendRecovery(resetEmail)
-                    showForgotDialog = false
-                }) { Text("Send Reset Link") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showForgotDialog = false }) { Text("Cancel") }
-            }
-        )
     }
 }
