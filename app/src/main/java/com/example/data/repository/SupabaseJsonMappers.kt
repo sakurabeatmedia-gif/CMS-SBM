@@ -25,16 +25,12 @@ object SupabaseJsonMappers {
         createdAt = j.optString("created_at")
     )
 
+    /** Penulis dari tabel authors (Nara Novel). novelCount/chapterCount diisi repository. */
     fun toAuthor(j: JSONObject) = Author(
         id = j.optString("id"),
-        name = j.optString("name"),
-        slug = j.optString("slug"),
-        avatarUrl = j.optString("avatar_url"),
-        bio = j.optString("bio"),
-        website = j.optString("website"),
-        socialLinksJson = j.optJSONObject("social_links")?.toString() ?: "{}",
-        isActive = j.optBoolean("is_active", true),
-        createdAt = j.optString("created_at")
+        username = j.optString("username"),
+        displayName = j.optString("display_name"),
+        bio = j.optString("bio")
     )
 
     fun toGenre(j: JSONObject) = Genre(
@@ -55,78 +51,58 @@ object SupabaseJsonMappers {
         isActive = j.optBoolean("is_active", true)
     )
 
-    fun toNovel(j: JSONObject) = Novel(
-        id = j.optString("id"),
-        title = j.optString("title"),
-        slug = j.optString("slug"),
-        coverUrl = j.optString("cover_url"),
-        synopsis = j.optString("synopsis"),
-        authorId = j.optString("author_id").takeIf { it.isNotBlank() && it != "null" },
-        genreId = j.optString("genre_id").takeIf { it.isNotBlank() && it != "null" },
-        categoryId = j.optString("category_id").takeIf { it.isNotBlank() && it != "null" },
-        status = j.optString("status", "ongoing"),
-        publicationState = j.optString("publication_state", "draft"),
-        rating = j.optDouble("rating", 0.0),
-        views = j.optLong("views", 0L),
-        isFeatured = j.optBoolean("is_featured", false),
-        isPopular = j.optBoolean("is_popular", false),
-        isTrending = j.optBoolean("is_trending", false),
-        seoTitle = j.optString("seo_title"),
-        seoDescription = j.optString("seo_description"),
-        seoImage = j.optString("seo_image"),
-        canonicalUrl = j.optString("canonical_url"),
-        publishedAt = j.optString("published_at").takeIf { it.isNotBlank() && it != "null" },
-        updatedAt = j.optString("updated_at")
-    )
+    /** Novel dari tabel novels (Nara Novel). chapterCount dari embed chapters(id). */
+    fun toNovel(j: JSONObject): Novel {
+        val genres = mutableListOf<String>()
+        val ga = j.optJSONArray("genres")
+        if (ga != null) for (i in 0 until ga.length()) genres += ga.optString(i)
+        return Novel(
+            id = j.optString("id"),
+            title = j.optString("title"),
+            authorName = j.optString("author_name"),
+            authorId = j.optString("author_id").takeIf { it.isNotBlank() && it != "null" },
+            genres = genres,
+            novelStatus = j.optString("novel_status", "Berlanjut"),
+            synopsis = j.optString("synopsis"),
+            coverUrl = j.optString("cover_url"),
+            readCount = j.optLong("read_count", 0L),
+            chapterCount = j.optJSONArray("chapters")?.length() ?: 0,
+            updatedAt = j.optString("updated_at")
+        )
+    }
 
     fun novelToJson(n: Novel): JSONObject = JSONObject().apply {
         put("title", n.title.trim())
-        put("slug", n.slug.ifBlank { slugify(n.title) })
-        put("cover_url", n.coverUrl.trim())
-        put("synopsis", n.synopsis.trim())
         put("author_id", n.authorId ?: JSONObject.NULL)
-        put("genre_id", n.genreId ?: JSONObject.NULL)
-        put("category_id", n.categoryId ?: JSONObject.NULL)
-        put("status", n.status)
-        put("publication_state", n.publicationState)
-        put("rating", n.rating)
-        put("views", n.views)
-        put("is_featured", n.isFeatured)
-        put("is_popular", n.isPopular)
-        put("is_trending", n.isTrending)
-        put("seo_title", n.seoTitle.trim())
-        put("seo_description", n.seoDescription.trim())
-        put("seo_image", n.seoImage.trim())
-        put("canonical_url", n.canonicalUrl.trim())
-        put("published_at", n.publishedAt ?: JSONObject.NULL)
+        put("author_name", n.authorName.trim())
+        put("genre", n.genres.firstOrNull().orEmpty())
+        put("genres", org.json.JSONArray(n.genres))
+        put("novel_status", n.novelStatus)
+        put("synopsis", n.synopsis.trim())
+        put("cover_url", n.coverUrl.trim())
+        put("status", "approved")
     }
 
-    fun toChapter(j: JSONObject) = Chapter(
-        id = j.optString("id"),
-        novelId = j.optString("novel_id"),
-        chapterNumber = j.optInt("chapter_number", 1),
-        title = j.optString("title"),
-        slug = j.optString("slug"),
-        content = j.optString("content"),
-        status = j.optString("status", "draft"),
-        wordCount = j.optInt("word_count", 0),
-        views = j.optLong("views", 0L),
-        publishedAt = j.optString("published_at").takeIf { it.isNotBlank() && it != "null" },
-        updatedAt = j.optString("updated_at")
-    )
+    /** Bab dari tabel chapters (Nara Novel). wordCount dihitung dari content. */
+    fun toChapter(j: JSONObject): Chapter {
+        val content = j.optString("content")
+        return Chapter(
+            id = j.optString("id"),
+            novelId = j.optString("novel_id"),
+            chapterNumber = j.optInt("chapter_number", 1),
+            title = j.optString("title"),
+            content = content,
+            status = j.optString("status", "approved"),
+            wordCount = content.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+        )
+    }
 
-    fun chapterToJson(c: Chapter): JSONObject {
-        val computedWords = c.content.trim().split(Regex("\\s+")).count { it.isNotBlank() }
-        return JSONObject().apply {
-            put("novel_id", c.novelId)
-            put("chapter_number", c.chapterNumber)
-            put("title", c.title.trim())
-            put("slug", c.slug.ifBlank { "chapter-${c.chapterNumber}-${slugify(c.title)}" })
-            put("content", c.content)
-            put("status", c.status)
-            put("word_count", computedWords)
-            put("published_at", c.publishedAt ?: JSONObject.NULL)
-        }
+    fun chapterToJson(c: Chapter): JSONObject = JSONObject().apply {
+        put("novel_id", c.novelId)
+        put("chapter_number", c.chapterNumber)
+        put("title", c.title.trim())
+        put("content", c.content)
+        put("status", "approved")
     }
 
     fun toMedia(j: JSONObject) = MediaAsset(
@@ -142,19 +118,49 @@ object SupabaseJsonMappers {
         createdAt = j.optString("created_at")
     )
 
+    /** Banner dari tabel site_banners (Nara Novel). */
     fun toBanner(j: JSONObject) = Banner(
         id = j.optString("id"),
+        badge = j.optString("badge"),
         title = j.optString("title"),
+        subtitle = j.optString("subtitle"),
         imageUrl = j.optString("image_url"),
-        mobileImageUrl = j.optString("mobile_image_url"),
-        targetUrl = j.optString("target_url"),
-        position = j.optString("position", "hero"),
-        deviceTarget = j.optString("device_target", "all"),
-        displayOrder = j.optInt("display_order", 0),
-        isActive = j.optBoolean("is_active", true),
-        startDate = j.optString("start_date").takeIf { it.isNotBlank() && it != "null" },
-        endDate = j.optString("end_date").takeIf { it.isNotBlank() && it != "null" }
+        btn1Text = j.optString("btn1_text"),
+        btn1Target = j.optString("btn1_target", "tulis"),
+        btn2Text = j.optString("btn2_text"),
+        btn2Target = j.optString("btn2_target", "event"),
+        sortOrder = j.optInt("sort_order", 0),
+        isActive = j.optBoolean("is_active", true)
     )
+
+    fun bannerToJson(b: Banner): JSONObject = JSONObject().apply {
+        put("badge", b.badge.trim())
+        put("title", b.title.trim())
+        put("subtitle", b.subtitle.trim())
+        put("image_url", b.imageUrl.trim())
+        put("btn1_text", b.btn1Text.trim())
+        put("btn1_target", b.btn1Target)
+        put("btn2_text", b.btn2Text.trim())
+        put("btn2_target", b.btn2Target)
+        put("sort_order", b.sortOrder)
+        put("is_active", b.isActive)
+    }
+
+    /** Event dari tabel site_events (Nara Novel). */
+    fun toSiteEvent(j: JSONObject) = SiteEvent(
+        id = j.optString("id"),
+        title = j.optString("title"),
+        body = j.optString("body"),
+        sortOrder = j.optInt("sort_order", 0),
+        isActive = j.optBoolean("is_active", true)
+    )
+
+    fun siteEventToJson(e: SiteEvent): JSONObject = JSONObject().apply {
+        put("title", e.title.trim())
+        put("body", e.body)
+        put("sort_order", e.sortOrder)
+        put("is_active", e.isActive)
+    }
 
     fun toHomepageSection(j: JSONObject) = HomepageSection(
         id = j.optString("id"),
